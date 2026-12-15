@@ -43,13 +43,19 @@ public sealed class ProvisioningTests : IDisposable
         var pending = new CreatedServer("new", "New server", "example.com:25566", 25566, 512, "1.21.11", 132);
         await File.WriteAllTextAsync(Path.Combine(paths.DataDirectory, "first-start.json"),
             JsonSerializer.Serialize(new { store.Read().BaseUrl, store.Read().DaemonId, Server = pending }));
-        var service = new ServerProvisioner(store, engine, factory.Services.GetRequiredService<PaperCatalog>(), new StubHost(), new InstanceOperations(), paths);
+        var service = new ServerProvisioner(store, engine, factory.Services.GetRequiredService<PaperCatalog>(), new StubHost(),
+            factory.Services.GetRequiredService<InstanceOperations>(), paths);
         Assert.Equal(pending, await service.GetPendingAsync());
-        await service.StartAsync(pending, _ => Task.CompletedTask);
+        var expected = store.Read();
+        await service.StartAsync(pending, _ => Task.CompletedTask, expected: expected);
         Assert.Equal(1, starts);
         Assert.Equal(3, queries);
         Assert.Equal("new", store.Read().InstanceId);
         Assert.Null(await service.GetPendingAsync());
+        await Assert.ThrowsAsync<EngineException>(() => service.CreateAsync(Valid, _ => Task.CompletedTask, expected: expected));
+        await Assert.ThrowsAsync<EngineException>(() => service.StartAsync(pending, _ => Task.CompletedTask, expected: expected));
+        Assert.Equal(1, starts);
+        Assert.Equal(3, queries);
     }
 
     private static HttpResponseMessage EngineResponse(string data) => new(HttpStatusCode.OK)

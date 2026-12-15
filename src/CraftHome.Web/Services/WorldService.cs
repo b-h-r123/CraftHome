@@ -40,7 +40,7 @@ public sealed class WorldService(ConnectionStore connections, McsManagerClient e
             ? (await ListAsync(connection, "/" + TrashDirectory, ct)).Where(file => file.Directory)
                 .Select(file => ParseTrash(file.Name)).OfType<TrashedWorld>().OrderBy(item => item.Name, StringComparer.Ordinal).ToArray()
             : [];
-        return new(Selection(connection), connection.Name, state.ActiveWorld, state.Worlds, backups, disk, state.Blocker, trash);
+        return new(connection.GetSelection(), connection.Name, state.ActiveWorld, state.Worlds, backups, disk, state.Blocker, trash);
     }
 
     public async Task SelectAsync(string selection, string name, CancellationToken ct = default)
@@ -231,7 +231,7 @@ public sealed class WorldService(ConnectionStore connections, McsManagerClient e
         try
         {
             var connection = connections.Read();
-            if (connection.DemoMode || connection.InstanceId.Length == 0 || Selection(connection) != selection)
+            if (connection.DemoMode || connection.InstanceId.Length == 0 || connection.GetSelection() != selection)
                 throw new EngineException("当前管理的服务器已改变，请刷新页面。");
             await RequireStoppedAsync(connection, ct);
             var state = await ReadStateAsync(connection, ct);
@@ -350,7 +350,6 @@ public sealed class WorldService(ConnectionStore connections, McsManagerClient e
             DateTimeStyles.AssumeUniversal, out var time) ? new(item.Name, item.Bytes, time) : null;
     }
 
-    private static string Selection(ConnectionSettings connection) => connection.DaemonId + "/" + connection.InstanceId;
     private static bool IsWorldName(string name) => WorldName.IsMatch(name) && !name.EndsWith(' ') && !name.EndsWith('.');
 
     internal static string ReadLevelName(string properties)

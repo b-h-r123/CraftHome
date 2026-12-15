@@ -1,0 +1,117 @@
+@using CraftHome.Web.Services
+@inject PlayerAccessService Access
+
+<section id="player-connection" class="server-panel join-panel" aria-labelledby="join-heading">
+    <div class="panel-heading">
+        <h2 id="join-heading">@Title</h2>
+        @if (CanShare) { <span class="state">@(scope == AddressScope.Lan ? "仅限内网测试" : "公网连通性待确认")</span> }
+    </div>
+    @if (scope is AddressScope.Unknown or AddressScope.Local)
+    {
+        <p>@(scope == AddressScope.Local ? "当前地址只适合本机测试或监听配置。朋友无法用这个地址连接你的服务器。" : "请填写游戏服务器的 IP 或域名和有效游戏端口。")</p>
+        <a href="settings" class="btn @(Responding ? "btn-primary" : "btn-outline-secondary")">设置玩家地址</a>
+    }
+    else if (!Responding)
+    {
+        <p class="panel-description">等待游戏响应后再邀请玩家。<a href="settings">修改玩家地址</a></p>
+    }
+    else if (checking)
+    {
+        <p role="status">正在检查玩家登录方式…</p>
+    }
+    else if (checkFailed)
+    {
+        <p>暂时无法确认这台服务器的登录方式。请在<a href="players">玩家管理</a>核对登录设置，然后刷新状态。</p>
+    }
+    else if (offline is not null && !CanShare)
+    {
+        @if (!offline.WhitelistEnabled)
+        {
+            <p>离线服尚未开启白名单。请先限制外部访问，在 MCSManager 开启白名单并重启游戏，再刷新状态。</p>
+        }
+        else if (offline.Players.Length == 0)
+        {
+            <p>白名单里还没有玩家。先添加自己和朋友的游戏名，再检查登录保护。</p>
+            <a href="players#whitelist-heading" class="btn btn-primary">添加白名单玩家</a>
+        }
+        else if (offline.AuthMe == AuthMeState.Installed)
+        {
+            <p>已发现 AuthMe 文件。请核对本次启动日志，并在游戏里测试未登录时无法游玩、登录后可以进入。</p>
+            <label class="login-verified"><input type="checkbox" @bind="verified" /> 我已在本次开服后测试注册和登录</label>
+        }
+        else
+        {
+            <p>离线白名单只核对名字。请先限制外部访问，再在玩家管理中检查 AuthMe。安装或恢复前需要正常停服。</p>
+        }
+        @if (offline.WhitelistEnabled && offline.Players.Length > 0)
+        {
+            <a href="players#auth-heading" class="btn btn-outline-secondary">检查游戏内登录</a>
+        }
+    }
+    @if (CanShare)
+    {
+        @if (verified) { <p class="helper">游戏内登录由你手动确认，本页刷新后需重新确认。</p> }
+        <label for="join-address">Minecraft Java 版连接地址</label>
+        <div class="join-address">
+            <input id="join-address" class="form-control" readonly value="@Current.Address" />
+            <button class="btn btn-primary" type="button" data-copy-address>复制地址</button>
+        </div>
+        <div class="helper" role="status"></div>
+        @if (scope == AddressScope.Lan)
+        {
+            <p class="helper">仅供同一内网的玩家测试。邀请外网玩家前，请<a href="settings">设置公网地址</a>。</p>
+        }
+        else { <p class="helper">请朋友从另一网络用相同版本的 Java 版客户端，在「多人游戏 → 直接连接」里试连。</p> }
+    }
+    <details class="join-help">
+        <summary>朋友进不来？逐步检查</summary>
+        <ol>
+            <li><strong>游戏还在加载。</strong>等首页显示「游戏已响应」。进程运行时游戏仍可能在准备地图。</li>
+            <li><strong>连接被拒绝或超时。</strong>核对游戏地址、实际监听端口、系统防火墙和云安全组。不要把面板网址发给玩家。</li>
+            <li><strong>版本不匹配。</strong>请用与服务器相同版本的 Minecraft Java 客户端。</li>
+            <li><strong>提示白名单或登录。</strong>到<a href="players">玩家管理</a>核对玩家名、大小写和 AuthMe 状态。</li>
+        </ol>
+    </details>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public ConnectionSettings Current { get; set; } = default!;
+    [Parameter] public bool Responding { get; set; }
+    [Parameter] public int Revision { get; set; }
+
+    private PlayerAccessReport? offline;
+    private AddressScope scope;
+    private int checkedRevision = -1;
+    private bool checking, checkFailed, verified;
+    private bool CanShare => Responding && scope is AddressScope.Public or AddressScope.Lan
+        && !checking && !checkFailed && (offline is null || verified);
+    private string Title => scope is AddressScope.Unknown or AddressScope.Local ? "设置玩家连接地址"
+        : CanShare ? "邀请玩家加入" : Responding && offline is not null ? "先确认离线登录保护" : "玩家连接";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        scope = PlayerAddress.Classify(Current.Address);
+        if (!Responding || scope is AddressScope.Unknown or AddressScope.Local)
+        {
+            checkedRevision = -1;
+            verified = false;
+            return;
+        }
+        if (checkedRevision == Revision) return;
+        checkedRevision = Revision;
+        var request = Revision;
+        checking = true;
+        verified = checkFailed = false;
+        offline = null;
+        try
+        {
+            var isOffline = await Access.IsOfflineAsync(Current, CancellationToken.None);
+            var report = isOffline ? await Access.InspectAsync(expected: Current) : null;
+            if (request != checkedRevision) return;
+            offline = report;
+            checkFailed = isOffline && (report is not { Offline: true, Status: 3 } || report.Selection != Current.GetSelection());
+        }
+        catch (EngineException) { if (request == checkedRevision) checkFailed = true; }
+        finally { if (request == checkedRevision) checking = false; }
+    }
+}

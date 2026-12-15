@@ -14,7 +14,8 @@ public sealed class EngineException(string message, bool isTransient = false) : 
 
 public sealed record InstanceSnapshot(int Status, long? MemoryBytes, bool GameResponding, int FileTasks = 0, string? StartCommand = null)
 {
-    public string StatusText => Status switch
+    public string StatusText => Describe(Status);
+    public static string Describe(int status) => status switch
     {
         -1 => "忙碌中", 0 => "已停止", 1 => "正在停止", 2 => "正在启动", 3 => "进程运行中", _ => "未知状态"
     };
@@ -75,6 +76,8 @@ public sealed class McsManagerClient(HttpClient http, ILogger<McsManagerClient>?
             _ => throw new ArgumentException("不支持的操作。", nameof(action))
         };
         using var response = await SendAsync(settings, "api/protected_instance/" + route, HttpMethod.Post, null, ct);
+        if (response.RootElement.GetProperty("data").ValueKind == JsonValueKind.False)
+            throw new EngineException("管理引擎未接受本次操作，请刷新并检查服务器状态。");
     }
 
     public async Task<EngineNode[]> GetNodesAsync(ConnectionSettings settings, CancellationToken ct = default)
@@ -201,7 +204,7 @@ public sealed class McsManagerClient(HttpClient http, ILogger<McsManagerClient>?
         form.Add(content, "file", name);
         request.Content = form;
         request.Headers.ExpectContinue = false;
-        request.Headers.UserAgent.ParseAdd("CraftHome/0.2.0");
+        request.Headers.UserAgent.ParseAdd($"CraftHome/{Program.AppVersion}");
         try
         {
             using var transfer = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })

@@ -53,13 +53,15 @@ public sealed class ServerProvisioner(ConnectionStore connections, McsManagerCli
         return current with { DaemonId = node.Id, DemoMode = false };
     }
 
-    public async Task<CreatedServer> CreateAsync(CreateServerOptions options, Func<string, Task> progress, CancellationToken ct = default)
+    public async Task<CreatedServer> CreateAsync(CreateServerOptions options, Func<string, Task> progress, CancellationToken ct = default,
+        ConnectionSettings? expected = null)
     {
         Validate(options);
         if (!await gate.WaitAsync(0, ct)) throw new EngineException("已有一个创建任务正在进行，请等待完成。");
         string? instanceId = null;
         try
         {
+            if (expected is not null) connections.RequireCurrent(expected);
             if (await ReadCheckpointAsync(ct) is not null) throw new EngineException("已有待首次启动的实例，请刷新向导并继续该进度。");
             await progress("检查本机引擎、内存、磁盘与端口…");
             var connection = await GetEngineAsync(ct);
@@ -108,11 +110,13 @@ public sealed class ServerProvisioner(ConnectionStore connections, McsManagerCli
         finally { gate.Release(); }
     }
 
-    public async Task StartAsync(CreatedServer server, Func<string, Task> progress, CancellationToken ct = default)
+    public async Task StartAsync(CreatedServer server, Func<string, Task> progress, CancellationToken ct = default,
+        ConnectionSettings? expected = null)
     {
         if (!await gate.WaitAsync(0, ct)) throw new EngineException("已有创建或首次启动任务正在进行。");
         try
         {
+            if (expected is not null) connections.RequireCurrent(expected);
             var connection = await GetEngineAsync(ct);
             var checkpoint = await ReadCheckpointAsync(ct);
             if (checkpoint is null || checkpoint.Server != server)
@@ -128,7 +132,7 @@ public sealed class ServerProvisioner(ConnectionStore connections, McsManagerCli
                 await progress("正在启动 Java。首次启动可能下载依赖并生成地图…");
                 await engine.ControlAsync(target, "start", ct);
             }
-            if (connections.Read() != target) await connections.SaveAsync(target, CancellationToken.None);
+            if (connections.Read() != target) await connections.SaveUnderLockAsync(target, CancellationToken.None);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromMinutes(4));
             try
@@ -138,7 +142,7 @@ public sealed class ServerProvisioner(ConnectionStore connections, McsManagerCli
                     if (snapshot.Status == 3 && snapshot.GameResponding)
                     {
                         File.Delete(checkpointPath);
-                        await progress("游戏已响应。接下来请从另一网络验证玩家连接地址。");
+                        await progress("游戏已响应。");
                         return;
                     }
                     await Task.Delay(TimeSpan.FromSeconds(2), timeout.Token);
@@ -177,7 +181,7 @@ public sealed class ServerProvisioner(ConnectionStore connections, McsManagerCli
         if (options.OfflineMode) PlayerAccessService.ParseNames(options.PlayerName);
     }
 
-    public static string Address(string host, int port) => host.Contains(':') ? $"[{host}]:{port}" : $"{host}:{port}";
+    public static string Address(string host, int port) => host.Contains(':') && !host.StartsWith('[') ? $"[{host}]:{port}" : $"{host}:{port}";
     private static bool IsLocalHost(string host) => host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip);
 
     public static string OfflineUuid(string name)
@@ -188,6 +192,8 @@ public sealed class ServerProvisioner(ConnectionStore connections, McsManagerCli
         return $"{value[..8]}-{value[8..12]}-{value[12..16]}-{value[16..20]}-{value[20..]}";
     }
 
+    public static int MaxPlayers(int memoryMiB) => memoryMiB < 1024 ? 2 : 8;
+
     public static string Properties(CreateServerOptions options) =>
-        $"server-ip=0.0.0.0\nserver-port={options.Port}\nonline-mode={(!options.OfflineMode).ToString().ToLowerInvariant()}\nenforce-secure-profile={(!options.OfflineMode).ToString().ToLowerInvariant()}\nwhite-list={options.OfflineMode.ToString().ToLowerInvariant()}\nenforce-whitelist={options.OfflineMode.ToString().ToLowerInvariant()}\nmax-players={(options.MemoryMiB < 1024 ? 2 : 8)}\nview-distance=3\nsimulation-distance=3\nenable-status=true\nlevel-name=world\nmotd=CraftHome Paper Server\nspawn-protection=16\npause-when-empty-seconds=-1\nenable-rcon=false\n";
+        $"server-ip=0.0.0.0\nserver-port={options.Port}\nonline-mode={(!options.OfflineMode).ToString().ToLowerInvariant()}\nenforce-secure-profile={(!options.OfflineMode).ToString().ToLowerInvariant()}\nwhite-list={options.OfflineMode.ToString().ToLowerInvariant()}\nenforce-whitelist={options.OfflineMode.ToString().ToLowerInvariant()}\nmax-players={MaxPlayers(options.MemoryMiB)}\nview-distance=3\nsimulation-distance=3\nenable-status=true\nlevel-name=world\nmotd=CraftHome Paper Server\nspawn-protection=16\npause-when-empty-seconds=-1\nenable-rcon=false\n";
 }

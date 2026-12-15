@@ -8,7 +8,6 @@ const loginFile = process.env.CRAFTHOME_LOGIN_FILE;
 if (!loginFile) throw new Error('Set CRAFTHOME_LOGIN_FILE to a private first-login.txt or a one-line password file.');
 const text = fs.readFileSync(loginFile, 'utf8').replace(/^\uFEFF/, '');
 const password = text.match(/^密码：(.*)$/m)?.[1] || text.trim();
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 fs.mkdirSync(reportDirectory, { recursive: true });
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CRAFTHOME_BROWSER ? { executablePath: process.env.CRAFTHOME_BROWSER } : {}), args: ['--no-sandbox', '--no-proxy-server'] });
@@ -25,7 +24,7 @@ fs.mkdirSync(reportDirectory, { recursive: true });
     await page.getByRole('heading', { name: '服务器', exact: true }).waitFor();
     checks.push('owner login');
     console.log('Wizard smoke: owner login passed');
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '新手开服', exact: true }).click();
+    await page.getByRole('link', { name: '创建第一台服务器', exact: true }).click();
     stage = 'load wizard';
     await page.locator('#create-name').waitFor({ timeout: 60000 });
     await page.waitForFunction(() => !document.querySelector('#create-name')?.disabled && !document.querySelector('#create-name')?.closest('fieldset')?.disabled, null, { timeout: 60000 });
@@ -37,6 +36,7 @@ fs.mkdirSync(reportDirectory, { recursive: true });
     await page.locator('.wizard-advanced summary').click();
     if (process.env.CRAFTHOME_GAME_PORT) await page.locator('#create-port').fill(process.env.CRAFTHOME_GAME_PORT);
     await page.locator('#create-memory').fill(process.env.CRAFTHOME_GAME_MEMORY || '512');
+    await page.locator('#create-memory').blur();
     if (process.env.CRAFTHOME_OFFLINE_PLAYER) {
       await page.locator('#create-offline').check();
       await page.locator('#create-player').fill(process.env.CRAFTHOME_OFFLINE_PLAYER);
@@ -55,19 +55,24 @@ fs.mkdirSync(reportDirectory, { recursive: true });
     console.log('Wizard smoke: server creation passed');
     await page.screenshot({ path: path.join(reportDirectory, 'wizard-created.png'), fullPage: true });
     stage = 'resume after refresh';
-    await page.reload();
+    await page.goto(base);
+    await page.getByRole('link', { name: '继续首次启动', exact: true }).click();
     await page.getByRole('heading', { name: '3. 首次启动', exact: true }).waitFor();
     checks.push('resume created server after refreshing');
     stage = 'first start click';
     await page.getByRole('button', { name: '首次启动并管理', exact: true }).click();
     console.log('Wizard smoke: first start submitted');
     stage = 'first start response';
-    await page.waitForFunction(() => document.querySelector('.notice-error') || document.querySelector('#first-start-heading')?.textContent.trim() === '4. 邀请玩家', null, { timeout: 300000 });
+    await page.waitForFunction(() => document.querySelector('.notice-error') || document.querySelector('#first-start-heading')?.textContent.trim().startsWith('4.'), null, { timeout: 300000 });
     if (await page.locator('.notice-error').count()) throw new Error('Startup error');
-    await page.getByRole('link', { name: '查看连接地址和排障步骤', exact: true }).click();
+    const offline = Boolean(process.env.CRAFTHOME_OFFLINE_PLAYER);
+    await page.getByRole('link', { name: offline ? '去服务器页面正常停服' : '查看连接地址和排障步骤', exact: true }).click();
     await page.getByText('游戏已响应', { exact: true }).waitFor({ timeout: 30000 });
-    await page.getByText('公网连通性待确认', { exact: true }).waitFor();
-    checks.push('first startup and game status response');
+    if (['localhost', '127.0.0.1', '[::1]'].includes(new URL(base).hostname)) {
+      await page.getByRole('link', { name: '设置玩家地址', exact: true }).waitFor();
+      if (await page.locator('[data-copy-address]').count()) throw new Error('Loopback invitation is available');
+    }
+    checks.push('first startup, game response and appropriate invitation state');
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent.trim() === '正常停止' && !button.disabled));
     await page.screenshot({ path: path.join(reportDirectory, 'wizard-running-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -76,11 +81,7 @@ fs.mkdirSync(reportDirectory, { recursive: true });
     checks.push('mobile layout');
     await page.getByRole('button', { name: '正常停止', exact: true }).click();
     await page.getByRole('button', { name: '确认停止', exact: true }).click();
-    for (let attempt = 0; attempt < 30; attempt++) {
-      await sleep(1500); await page.reload();
-      if (await page.getByText('已停止', { exact: true }).isVisible()) break;
-    }
-    await page.getByText('已停止', { exact: true }).waitFor();
+    await page.getByText('已停止', { exact: true }).waitFor({ timeout: 90000 });
     checks.push('normal stop');
     if (errors.length) throw new Error('Browser runtime errors');
     const result = { date: new Date().toISOString(), url: base, checks, errors, browserPlugin: 'not available; Playwright used' };

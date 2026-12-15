@@ -23,13 +23,21 @@ public sealed class PlayerAccessService(ConnectionStore connections, McsManagerC
 
     public static WhitelistPlayer OfflinePlayer(string name) => new(ServerProvisioner.OfflineUuid(name), name);
 
-    public async Task<PlayerAccessReport?> InspectAsync(CancellationToken ct = default)
+    public async Task<bool> IsOfflineAsync(ConnectionSettings target, CancellationToken ct)
     {
-        var target = connections.Read();
+        connections.RequireCurrent(target);
+        var properties = await engine.ReadFileAsync(target, "/server.properties", ct);
+        return !ReadFlag(properties, "online-mode", null);
+    }
+
+    public async Task<PlayerAccessReport?> InspectAsync(CancellationToken ct = default, ConnectionSettings? expected = null)
+    {
+        var target = expected ?? connections.Read();
+        connections.RequireCurrent(target);
         if (target.DemoMode || target.InstanceId.Length == 0) return null;
         var state = await ReadAsync(target, ct);
         var authMe = await AuthMeInstaller.InspectAsync(engine, target, state.HasPlugins, ct);
-        return new(Selection(target), target.Name, state.Snapshot.Status, state.Offline, state.WhitelistEnabled, state.Players, authMe, state.Snapshot.FileTasks);
+        return new(target.GetSelection(), target.Name, state.Snapshot.Status, state.Offline, state.WhitelistEnabled, state.Players, authMe, state.Snapshot.FileTasks);
     }
 
     public Task<string> AddAsync(string selection, string names, CancellationToken ct = default)
@@ -68,12 +76,10 @@ public sealed class PlayerAccessService(ConnectionStore connections, McsManagerC
     internal ConnectionSettings GetTarget(string selection)
     {
         var target = connections.Read();
-        if (target.DemoMode || target.InstanceId.Length == 0 || Selection(target) != selection)
+        if (target.DemoMode || target.InstanceId.Length == 0 || target.GetSelection() != selection)
             throw new EngineException("当前管理的服务器已改变，请刷新页面。");
         return target;
     }
-
-    private static string Selection(ConnectionSettings target) => target.DaemonId + "/" + target.InstanceId;
 
     internal async Task<AccessState> ReadAsync(ConnectionSettings target, CancellationToken ct)
     {
@@ -92,13 +98,13 @@ public sealed class PlayerAccessService(ConnectionStore connections, McsManagerC
             }
             catch (JsonException) { throw new EngineException("白名单格式异常，请先在 MCSManager 检查 whitelist.json。"); }
         }
-        return new(snapshot, !ReadFlag(properties, "online-mode", true), ReadFlag(properties, "white-list", false), players, whitelist, plugins);
+        return new(snapshot, !ReadFlag(properties, "online-mode", null), ReadFlag(properties, "white-list", false), players, whitelist, plugins);
     }
 
-    private static bool ReadFlag(string properties, string name, bool defaultValue)
+    private static bool ReadFlag(string properties, string name, bool? defaultValue)
     {
         var matches = Regex.Matches(properties, $@"(?m)^[ \t]*{Regex.Escape(name)}[ \t]*[=:][ \t]*(?<value>[^\r\n]*)");
-        if (matches.Count == 0) return defaultValue;
+        if (matches.Count == 0) return defaultValue ?? throw new EngineException("无法确认账号验证方式，请检查 server.properties 中的 online-mode。");
         return bool.TryParse(matches[^1].Groups["value"].Value.Trim(), out var result) ? result
             : throw new EngineException("服务器的账号验证配置格式异常，请检查 server.properties。");
     }

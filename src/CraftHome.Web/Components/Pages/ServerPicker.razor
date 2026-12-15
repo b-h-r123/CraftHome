@@ -1,0 +1,107 @@
+@using CraftHome.Web.Services
+@inject ConnectionStore Connections
+@inject McsManagerClient Engine
+@inject NavigationManager Navigation
+
+<section class="server-panel picker" aria-labelledby="switch-heading" @onkeydown="CancelOnEscape">
+    <div class="panel-heading">
+        <h2 id="switch-heading" tabindex="-1" @ref="heading">选择要管理的服务器</h2>
+        <button class="btn btn-link" disabled="@saving" @onclick="Close">取消</button>
+    </div>
+    <p class="panel-description">切换只改变面板的管理目标。其他服务器会保持原来的运行状态。</p>
+    @if (error is not null) { <p class="notice notice-error" role="alert">@error</p> }
+    @if (loading) { <p role="status">正在读取服务器列表…</p> }
+    else if (instances.Length > 0)
+    {
+        <ul class="record-list">
+            @foreach (var item in instances)
+            {
+                <li class="record-row" @key="item.Id">
+                    <div><strong>@item.Name</strong><br />
+                        <span class="helper">@InstanceSnapshot.Describe(item.Status) · @(item.Port > 0 ? $"游戏端口 {item.Port}" : "端口待填写")</span>
+                    </div>
+                    @if (!Current.DemoMode && Current.InstanceId == item.Id) { <span class="state">正在管理</span> }
+                    else
+                    {
+                        <button class="btn btn-outline-secondary" disabled="@saving" @onclick="() => Choose(item)"
+                                aria-pressed="@(selected == item ? "true" : "false")" aria-label="选择 @item.Name">@(selected == item ? "已选择" : "选择")</button>
+                    }
+                </li>
+            }
+        </ul>
+        @if (instances.Length == 50) { <p class="helper">这里只显示前 50 台服务器。</p> }
+        @if (selected is not null)
+        {
+            <div class="management-form">
+                <label for="switch-address">@selected.Name 的玩家连接地址</label>
+                <input id="switch-address" class="form-control" @bind="address" disabled="@saving" placeholder="例如 play.example.com:25565" />
+                <p class="helper">请核对游戏地址和端口，也可以留空，稍后在连接设置中填写。</p>
+                <button class="btn btn-primary" disabled="@saving" @onclick="SwitchAsync">@(saving ? "正在检查连接…" : "切换并管理")</button>
+            </div>
+        }
+    }
+    else if (error is null) { <p>当前节点还没有服务器。<a href="create">新手开服</a></p> }
+    <a href="settings">手动连接其他服务器</a>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public ConnectionSettings Current { get; set; } = default!;
+    [Parameter] public EventCallback Close { get; set; }
+    private EngineInstance[] instances = [];
+    private EngineInstance? selected;
+    private ElementReference heading;
+    private string address = "";
+    private string? error;
+    private bool loading = true, saving;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            Connections.RequireCurrent(Current);
+            instances = await Engine.GetInstancesAsync(Current);
+        }
+        catch (EngineException ex) { error = ex.Message; }
+        finally { loading = false; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await heading.FocusAsync();
+    }
+
+    private async Task CancelOnEscape(KeyboardEventArgs e)
+    {
+        if (!saving && e.Key == "Escape") await Close.InvokeAsync();
+    }
+
+    private void Choose(EngineInstance item)
+    {
+        selected = item;
+        error = null;
+        var page = new Uri(Navigation.Uri);
+        address = Connections.GetSavedAddress(Current, item.Id)
+            ?? (!page.IsLoopback && item.Port is > 0 and <= 65535 ? ServerProvisioner.Address(page.IdnHost, item.Port) : "");
+    }
+
+    private async Task SwitchAsync()
+    {
+        if (saving || selected is null) return;
+        saving = true;
+        error = null;
+        try
+        {
+            Connections.RequireCurrent(Current);
+            var next = Current with { DemoMode = false, InstanceId = selected.Id, Name = selected.Name, Address = address.Trim() };
+            ConnectionStore.Validate(next);
+            if (next.Address.Length > 0 && PlayerAddress.Classify(next.Address) == AddressScope.Unknown)
+                throw new ArgumentException("请填写游戏 IP 或域名与有效端口，或先留空。");
+            await Engine.GetSnapshotAsync(next);
+            await Connections.SaveIfCurrentAsync(Current, next);
+            Navigation.NavigateTo("/", forceLoad: true);
+        }
+        catch (Exception ex) when (ex is EngineException or ArgumentException) { error = ex.Message; }
+        catch (IOException) { error = "保存失败，请检查数据目录。原服务器选择已保留。"; }
+        finally { saving = false; }
+    }
+}

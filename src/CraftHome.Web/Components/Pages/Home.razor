@@ -1,148 +1,330 @@
 @page "/"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Owner")]
 @rendermode InteractiveServer
+@implements IDisposable
 @using CraftHome.Web.Services
 @inject ConnectionStore Connections
 @inject ServerService Servers
+@inject ServerProvisioner Provisioner
 
 <PageTitle>服务器 · CraftHome</PageTitle>
-<div class="page-heading"><div><h1>服务器</h1><p>查看运行状态，启动或停止当前服务器。</p></div><a class="btn btn-outline-secondary" href="worlds">地图与存档</a></div>
-@if (connection.ApiKey.Length > 0 && connection.InstanceId.Length == 0)
+<div class="page-heading overview-heading">
+    <div>
+        <h1>@(HasTarget ? connection.Name : "服务器")</h1>
+        @if (HasTarget)
+        {
+            <p>@(connection.DemoMode ? "演示实例" : "Minecraft Java 版")
+            @if (!choosing && !stale && !connection.DemoMode && connection.Address.Length > 0) { <text> · @connection.Address</text> }</p>
+        }
+    </div>
+    @if (connection.ApiKey.Length > 0)
+    {
+        <button class="btn btn-outline-secondary" @ref="pickerTrigger" aria-expanded="@(choosing ? "true" : "false")"
+                disabled="@(!interactive || busy || stale || choosing || tracking is not null)" @onclick="TogglePicker">
+            @(HasTarget ? "切换服务器" : "管理已有服务器")
+        </button>
+    }
+</div>
+@if (stale)
 {
-    <div class="notice">管理引擎已准备好。<a href="create">打开新手开服向导，创建第一台服务器。</a></div>
+    <div class="notice notice-error" role="alert">服务器或连接设置已改变。旧页面的操作已停用。<a href="/" data-enhance-nav="false">刷新并核对当前服务器</a></div>
 }
 else
 {
-@if (connection.DemoMode)
-{
-    <div class="notice">当前为演示模式。操作只改变演示状态，尚未连接或启动真实 Minecraft。<a href="settings">连接你的服务器</a></div>
-}
-@if (message is not null)
-{
-    <div class="notice @(hasError ? "notice-error" : "notice-success")" role="status">@message</div>
-}
-<section class="server-panel" aria-label="服务器控制">
-    <div class="server-heading"><div><h2>@connection.Name</h2><p>@(connection.DemoMode ? "演示实例" : "Minecraft Java 版")</p></div><span class="state @(snapshot?.Status == 3 ? "state-running" : "")">@(snapshot?.StatusText ?? "尚未获取进程状态")</span></div>
-    <div class="server-details">
-        <div><span>管理节点的游戏查询</span><strong>@GameStatus</strong></div>
-        <div><span>进程内存</span><strong>@(snapshot?.MemoryBytes is long bytes ? $"{bytes / 1024 / 1024:N0} MB" : "—")</strong></div>
-        <div><span>最近刷新</span><strong>@(lastRefresh?.ToString("HH:mm:ss") ?? "—")</strong></div>
-    </div>
-    <div class="server-actions">
-        <button class="btn btn-primary" disabled="@(!interactive || busy || snapshot?.Status != 0)" @onclick='() => ControlAsync("start")'>启动服务器</button>
-        <button class="btn btn-outline-secondary" disabled="@(!interactive || busy || snapshot?.Status != 3)" @onclick='() => Confirm("stop")'>正常停止</button>
-        <button class="btn btn-outline-secondary" disabled="@(!interactive || busy || snapshot?.Status != 3)" @onclick='() => Confirm("restart")'>重启</button>
-        <button class="btn btn-link" disabled="@(!interactive || busy)" @onclick="RefreshAsync">@(busy ? "正在处理…" : "刷新状态")</button>
-    </div>
-    @if (pendingAction is not null)
+    @if (choosing)
     {
-        <div class="confirmation" role="alert">
-            <span>@(pendingAction == "stop" ? "停止会断开在线玩家，管理引擎将请求正常保存并退出。" : "重启会短暂断开在线玩家。")</span>
-            <button class="btn btn-danger" disabled="@busy" @onclick="ConfirmControlAsync">确认@(pendingAction == "stop" ? "停止" : "重启")</button>
-            <button class="btn btn-outline-secondary" disabled="@busy" @onclick="CancelConfirmation">取消</button>
-        </div>
+        <ServerPicker Current="connection" Close="TogglePicker" />
     }
-    <p class="helper">提交操作后，可刷新查看进程和游戏响应。</p>
-</section>
-@if (!connection.DemoMode)
-{
-    <section id="player-connection" class="server-panel join-panel" aria-labelledby="join-heading">
-        <div class="panel-heading"><h2 id="join-heading">邀请玩家加入</h2><span class="state">公网连通性待确认</span></div>
-        <label for="join-address">Minecraft Java 版连接地址</label>
-        <div class="join-address">
-            <input id="join-address" class="form-control" readonly value="@connection.Address" />
-            <button class="btn btn-outline-secondary" type="button" data-copy-address disabled="@string.IsNullOrWhiteSpace(connection.Address)">复制地址</button>
-        </div>
-        <div class="helper" role="status"></div>
-        @if (string.IsNullOrWhiteSpace(connection.Address) || HasLocalAddress)
+    else if (checkpointError is not null)
+    {
+        <div class="notice notice-error" role="alert">@checkpointError <a href="create">检查开服进度</a></div>
+    }
+    else if (pending is not null)
+    {
+        <section class="server-panel setup-panel">
+            <h2>继续上次开服</h2>
+            <p><strong>@pending.Name</strong> · Java 版 @pending.Version · 游戏端口 @pending.Port</p>
+            <p>服务器已经创建。返回向导检查首次启动进度，无需重复创建。</p>
+            <a class="btn btn-primary" href="create">继续首次启动</a>
+        </section>
+    }
+    else if (!HasTarget)
+    {
+        <section class="server-panel setup-panel">
+            <h2>创建你的第一台服务器</h2>
+            <p>管理引擎已准备好。接下来会检查开服环境，帮你选择游戏版本和玩家登录方式。</p>
+            <a class="btn btn-primary" href="create">创建第一台服务器</a>
+        </section>
+    }
+    @if (HasTarget && !choosing)
+    {
+        @if (pending is not null && pending.InstanceId != connection.InstanceId)
         {
-            <p class="notice">@(HasLocalAddress ? "当前显示的是本机地址。" : "还没有设置玩家连接地址。") 要邀请外网玩家，请在<a href="settings">连接设置</a>填写游戏服的公网 IP 或域名及端口。</p>
+            <p>下方操作只影响当前管理的「<strong>@connection.Name</strong>」。</p>
         }
-        <p class="helper">把地址发给朋友，让对方从另一网络在游戏的「多人游戏 → 直接连接」里验证。</p>
-        <details class="join-help">
-            <summary>朋友进不来？逐步检查</summary>
-            <ol>
-                <li><strong>先看游戏查询。</strong>若服务器停止，先启动；若进程已运行但查询未响应，等待加载后刷新，并查看下方日志。</li>
-                <li><strong>核对地址和端口。</strong>朋友应输入上方的游戏地址，使用与服务端相同版本的 Minecraft Java 客户端。</li>
-                <li><strong>查询已响应，但外网连接超时或被拒绝。</strong>核对系统防火墙和云安全组是否允许游戏端口的入站 TCP，再从另一网络重试。</li>
-                <li><strong>游戏提示白名单或登录。</strong>到<a href="players">玩家管理</a>核对玩家名、准入设置及 AuthMe 状态。</li>
-            </ol>
+        @if (connection.DemoMode)
+        {
+            <div class="notice">演示模式只模拟启停。<a href="settings">连接真实服务器</a></div>
+        }
+        <section class="server-panel control-panel" aria-label="服务器控制">
+            <div class="server-heading">
+                <h2 aria-live="polite">@StatusTitle</h2>
+                @if (snapshot is not null)
+                {
+                    <span class="state @(Ready ? "state-running" : "")">@snapshot.StatusText</span>
+                }
+            </div>
+            @if (error is not null) { <p class="notice notice-error" role="alert">@error</p> }
+            @if (tracking is not null || Watching)
+            {
+                <p class="panel-description">正在自动检查进度，请勿重复提交。离开页面不会终止游戏进程。</p>
+            }
+            else if (snapshot?.Status == 0)
+            {
+                <p class="panel-description">启动后会加载已选地图。想换一张？<a href="worlds">查看地图与存档</a></p>
+            }
+            <div class="server-actions">
+                @if (snapshot?.Status == 0 && tracking is null)
+                {
+                    @if (pending?.InstanceId == connection.InstanceId)
+                    {
+                        <a class="btn btn-outline-secondary" href="create">在向导中启动</a>
+                    }
+                    else
+                    {
+                        <button class="btn btn-primary" disabled="@(Locked || snapshot.FileTasks > 0)" @onclick='() => ControlAsync("start")'>启动服务器</button>
+                    }
+                }
+                @if (snapshot?.Status == 3 && tracking is null)
+                {
+                    <button class="btn btn-outline-secondary" disabled="@Locked" @onclick='() => Confirm("stop")'>正常停止</button>
+                    <button class="btn btn-outline-secondary" disabled="@(Locked || snapshot.FileTasks > 0)" @onclick='() => Confirm("restart")'>重启</button>
+                }
+                <button class="btn @(snapshot is null ? "btn-primary" : "btn-link")" disabled="@(!interactive || busy || choosing)" @onclick="RefreshAsync">@(busy ? "正在处理…" : "刷新状态")</button>
+                @if (snapshot is null && error is not null) { <a href="settings">检查连接设置</a> }
+            </div>
+            @if (snapshot?.FileTasks > 0) { <p class="helper">正在处理文件。完成后才可以启动或重启。</p> }
+            @if (confirmation is not null)
+            {
+                <div class="confirmation confirmation-danger" role="alert" @onkeydown="CancelOnEscape">
+                    <p>确认@(confirmation == "stop" ? "停止" : "重启")「<strong>@connection.Name</strong>」@(connection.DemoMode ? "（演示）" : connection.Address)？在线玩家将断开，游戏会先保存地图。</p>
+                    <button class="btn btn-outline-secondary" disabled="@busy" @ref="cancelButton" @onclick="Cancel">取消</button>
+                    <button class="btn btn-danger" disabled="@(busy || choosing)" @onclick="ConfirmControlAsync">确认@(confirmation == "stop" ? "停止" : "重启")</button>
+                </div>
+            }
+            @if (lastRefresh is not null)
+            {
+                <p class="helper">上次检查 @lastRefresh.Value.ToString("HH:mm:ss")（服务器时间）
+                    @if (snapshot is { Status: 3, MemoryBytes: long bytes }) { <text> · 进程内存 @(bytes / 1024 / 1024) MB</text> }
+                </p>
+            }
+        </section>
+        @if (!connection.DemoMode)
+        {
+            <PlayerConnection Current="connection" Responding="@(Ready && tracking is null)" Revision="revision" />
+        }
+        <details class="log-section" open="@(error is not null)">
+            <summary>最近日志 · 最多 16 KB</summary>
+            @if (logError is not null) { <p role="alert" class="notice notice-error">日志暂时无法读取。@logError</p> }
+            <pre class="console" tabindex="0">@(logs.Length == 0 ? "暂无日志。" : logs)</pre>
+            <button class="btn btn-outline-secondary" disabled="@(!interactive || readingLogs)" @onclick="LoadLogsAsync">@(readingLogs ? "读取中…" : "刷新日志")</button>
         </details>
-    </section>
-}
-<section class="log-section" aria-label="最近日志">
-    <div class="section-heading"><h2>最近日志</h2><span>最多读取最近 16 KB · 手动刷新</span></div>
-    <pre class="console" tabindex="0">@(logs.Length == 0 ? "暂无日志。" : logs)</pre>
-</section>
-<p class="helper"><a href="create">新手开服</a>可以创建独立 Paper 服务器，也可以切换面板管理的实例。</p>
+        @if (logError is not null) { <p class="helper" role="status">日志读取失败，展开「最近日志」可单独重试。服务器状态独立更新。</p> }
+    }
 }
 
 @code {
-    private ConnectionSettings connection = new();
+    private readonly CancellationTokenSource lifetime = new();
+    private ConnectionSettings connection = default!;
+    private CreatedServer? pending;
     private InstanceSnapshot? snapshot;
     private string logs = "";
-    private string? message;
-    private string? pendingAction;
-    private bool hasError;
-    private bool busy;
-    private bool interactive;
-    private DateTimeOffset? lastRefresh;
-    private bool HasLocalAddress => Uri.TryCreate("minecraft://" + connection.Address, UriKind.Absolute, out var address) && address.IsLoopback;
-    private string GameStatus => connection.DemoMode ? "演示模式" : snapshot switch
+    private string? checkpointError, error, logError, confirmation, tracking;
+    private bool interactive, busy, stale, choosing, readingLogs, focusCancel, focusPicker, timedOut;
+    private DateTimeOffset? lastRefresh, watchingSince;
+    private DateTimeOffset lastAttempt;
+    private bool sawRestart;
+    private ElementReference cancelButton, pickerTrigger;
+    private int revision;
+    private bool HasTarget => connection.ApiKey.Length == 0 || connection.InstanceId.Length > 0;
+    private bool Ready => snapshot is { Status: 3, GameResponding: true };
+    private bool Watching => !timedOut && !connection.DemoMode && snapshot is { Status: 1 or 2 or -1 } or { Status: 3, GameResponding: false };
+    private bool Locked => !interactive || busy || choosing || confirmation is not null || tracking is not null;
+    private string StatusTitle => tracking switch
     {
-        { Status: 0 } => "服务器已停止",
-        { Status: 3, GameResponding: true } => "游戏已响应",
-        { Status: 2 or 3 } => "等待游戏响应",
-        _ => "尚未确认游戏响应"
+        "stop" => "正在保存并停止",
+        "restart" => "正在重启，等待游戏响应",
+        "start" => "正在启动服务器",
+        _ => snapshot switch
+        {
+            null => error is null ? "正在检查服务器…" : "暂时无法确认状态",
+            { Status: 0 } => "服务器已停止",
+            { Status: 3 } when connection.DemoMode => "演示运行中",
+            { Status: 3, GameResponding: true } => "游戏已响应",
+            { Status: 3 } => "等待游戏响应",
+            { Status: 1 } => "正在保存地图",
+            { Status: 2 } => "正在加载游戏",
+            _ => "等待管理引擎"
+        }
     };
 
-    protected override async Task OnInitializedAsync() => await RefreshAsync();
-
-    protected override void OnAfterRender(bool firstRender)
+    protected override async Task OnInitializedAsync()
     {
-        if (firstRender) { interactive = true; StateHasChanged(); }
+        connection = Connections.Read();
+        try { pending = await Provisioner.GetPendingAsync(lifetime.Token); }
+        catch (Exception ex) when (ex is IOException or EngineException) { checkpointError = "无法读取上次开服进度。"; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            interactive = true;
+            StateHasChanged();
+            if (HasTarget)
+            {
+                _ = MonitorAsync();
+                await RefreshAsync();
+                StateHasChanged();
+            }
+        }
+        if (focusCancel && confirmation is not null) { focusCancel = false; await cancelButton.FocusAsync(); }
+        if (focusPicker && !stale) { focusPicker = false; await pickerTrigger.FocusAsync(); }
+    }
+
+    private void TogglePicker()
+    {
+        Cancel();
+        choosing = !choosing;
+        focusPicker = !choosing;
+    }
+
+    private void Confirm(string action)
+    {
+        if (Locked || !StillCurrent()) return;
+        confirmation = action;
+        focusCancel = true;
+    }
+
+    private void Cancel() { confirmation = null; focusCancel = false; }
+    private void CancelOnEscape(KeyboardEventArgs e) { if (e.Key == "Escape") Cancel(); }
+
+    private Task ConfirmControlAsync()
+    {
+        var action = confirmation;
+        Cancel();
+        return action is null ? Task.CompletedTask : ControlAsync(action);
+    }
+
+    private bool StillCurrent()
+    {
+        if (lifetime.IsCancellationRequested) return false;
+        stale = !ReferenceEquals(connection, Connections.Read());
+        if (stale) Cancel();
+        return !stale;
+    }
+
+    private async Task LoadLogsAsync()
+    {
+        if (readingLogs || !StillCurrent()) return;
+        readingLogs = true;
+        try { logs = await Servers.GetLogsAsync(connection, lifetime.Token); logError = null; }
+        catch (EngineException ex) { logs = ""; logError = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally
+        {
+            readingLogs = false;
+            if (!lifetime.IsCancellationRequested) { StillCurrent(); StateHasChanged(); }
+        }
     }
 
     private async Task RefreshAsync()
     {
-        busy = true;
-        connection = Connections.Read();
-        message = null;
-        hasError = false;
-        try
-        {
-            if (connection.ApiKey.Length > 0 && connection.InstanceId.Length == 0) { snapshot = null; logs = ""; return; }
-            snapshot = await Servers.GetSnapshotAsync();
-            logs = await Servers.GetLogsAsync();
-            lastRefresh = DateTimeOffset.Now;
-        }
-        catch (EngineException ex) { snapshot = null; logs = ""; message = ex.Message; hasError = true; }
-        finally { busy = false; }
-    }
-
-    private void Confirm(string action) => pendingAction = action;
-    private void CancelConfirmation() => pendingAction = null;
-    private async Task ConfirmControlAsync()
-    {
-        var action = pendingAction;
-        pendingAction = null;
-        if (action is not null) await ControlAsync(action);
+        if (busy || !StillCurrent()) return;
+        Cancel();
+        timedOut = false;
+        revision++;
+        _ = LoadLogsAsync();
+        await UpdateAsync();
     }
 
     private async Task ControlAsync(string action)
     {
+        if (Locked || !StillCurrent()) return;
         busy = true;
-        hasError = false;
-        message = null;
+        error = null;
         try
         {
-            await Servers.ControlAsync(action);
-            snapshot = await Servers.GetSnapshotAsync();
-            logs = await Servers.GetLogsAsync();
-            lastRefresh = DateTimeOffset.Now;
-            message = connection.DemoMode ? "演示状态已更新，没有操作真实服务器。" : "请求已提交。请刷新确认服务器最终状态。";
+            await Servers.ControlAsync(connection, action, lifetime.Token);
+            if (!StillCurrent()) return;
+            tracking = connection.DemoMode ? null : action;
+            sawRestart = false;
+            watchingSince = DateTimeOffset.UtcNow;
+            timedOut = false;
+            revision++;
+            await UpdateAsync();
         }
-        catch (EngineException ex) { message = ex.Message; hasError = true; }
+        catch (EngineException ex) { error = ex.Message; StillCurrent(); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally { busy = false; }
     }
+
+    private async Task UpdateAsync()
+    {
+        busy = true;
+        try
+        {
+            var next = await Servers.GetSnapshotAsync(connection, lifetime.Token);
+            if (!StillCurrent()) return;
+            if (snapshot?.Status != next.Status) Cancel();
+            snapshot = next;
+            lastRefresh = DateTimeOffset.Now;
+            error = null;
+            if (tracking == "restart" && !Ready) sawRestart = true;
+            if (DateTimeOffset.UtcNow - watchingSince >= TimeSpan.FromSeconds(10))
+            {
+                if (tracking == "restart" && Ready && !sawRestart)
+                    error = "游戏仍有响应，但未观察到重启过程。请查看最近日志，核对是否已经重启。";
+                if (tracking == "start" && next.Status == 0)
+                    error = "启动后仍处于停止状态。请检查最近日志，再决定是否重试。";
+            }
+            if (error is not null || tracking == "stop" && next.Status == 0 || tracking == "start" && Ready
+                || tracking == "restart" && Ready && sawRestart)
+            {
+                tracking = null;
+                _ = LoadLogsAsync();
+            }
+        }
+        catch (EngineException ex) { error = ex.Message; snapshot = null; Cancel(); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
+        finally { busy = false; lastAttempt = DateTimeOffset.UtcNow; }
+        if (tracking is null && !Watching) watchingSince = null;
+        else if (DateTimeOffset.UtcNow - (watchingSince ??= DateTimeOffset.UtcNow) > TimeSpan.FromMinutes(4))
+        {
+            tracking = null;
+            timedOut = true;
+            watchingSince = null;
+            error = "等待超时。请查看最近日志并刷新状态，确认结果后再操作。";
+            _ = LoadLogsAsync();
+        }
+    }
+
+    private async Task MonitorAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            while (await timer.WaitForNextTickAsync(lifetime.Token))
+            {
+                if (!StillCurrent()) { StateHasChanged(); break; }
+                if (busy || choosing || confirmation is not null || connection.DemoMode || timedOut) continue;
+                if (tracking is null && !Watching && DateTimeOffset.UtcNow - lastAttempt < TimeSpan.FromSeconds(30)) continue;
+                await UpdateAsync();
+                if (!lifetime.IsCancellationRequested) StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+    }
+
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
 }

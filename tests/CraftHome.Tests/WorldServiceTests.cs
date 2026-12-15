@@ -12,7 +12,8 @@ namespace CraftHome.Tests;
 public sealed class WorldServiceTests : IDisposable
 {
     private readonly string directory = Path.Combine(Path.GetTempPath(), "crafthome-worlds-test-" + Guid.NewGuid());
-    private const string Selection = "node/instance";
+    private static readonly ConnectionSettings Target = new(false, "http://127.0.0.1:23333", "test-key", "node", "instance");
+    private static string Selection => Target.GetSelection();
 
     [Fact]
     public async Task SwitchingAnExistingWorldPreservesOtherPropertiesAndGroupsPaperDimensions()
@@ -142,7 +143,7 @@ public sealed class WorldServiceTests : IDisposable
     private static async Task<WorldService> ConnectAsync(WebApplicationFactory<Program> factory, McsManagerClient engine)
     {
         var store = factory.Services.GetRequiredService<ConnectionStore>();
-        await store.SaveAsync(new(false, "http://127.0.0.1:23333", "test-key", "node", "instance"));
+        await store.SaveAsync(Target);
         return new(store, engine, new InstanceOperations());
     }
 

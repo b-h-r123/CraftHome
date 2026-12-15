@@ -112,7 +112,7 @@ public sealed class AuthMeInstaller(PlayerAccessService access, McsManagerClient
         if (File.Exists(file) && new FileInfo(file).Length == 1153596 && Verify(await File.ReadAllBytesAsync(file, ct))) return file;
         using var http = new HttpClient(new SocketsHttpHandler { MaxAutomaticRedirections = 3 })
         { Timeout = TimeSpan.FromSeconds(45), MaxResponseContentBufferSize = 2 * 1024 * 1024 };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("CraftHome/0.4 (+https://github.com/b-h-r123/CraftHome)");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd($"CraftHome/{Program.AppVersion} (+https://github.com/b-h-r123/CraftHome)");
         foreach (var url in Downloads)
         {
             try

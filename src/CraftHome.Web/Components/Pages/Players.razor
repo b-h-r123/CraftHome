@@ -28,7 +28,8 @@ else if (report is { } players)
                 <button class="btn btn-primary" disabled="@(!CanEdit || string.IsNullOrWhiteSpace(names))" @onclick="AddAsync">添加到白名单</button>
             </div>
         }
-        else { <p class="helper">这里可编辑开启白名单的离线服。正版玩家应通过 MCSManager 或游戏控制台按正版身份添加。</p> }
+        else if (players.Offline) { <p class="helper">请先在 MCSManager 开启白名单并重启游戏，再回到这里刷新并添加玩家。</p> }
+        else { <p class="helper">当前由 Minecraft 验证账号。要管理正版玩家白名单，请使用 MCSManager 或游戏控制台。</p> }
         @if (players.Players.Length == 0) { <p class="list-empty">白名单中还没有玩家。</p> }
         else
         {
@@ -51,13 +52,15 @@ else if (report is { } players)
             </div>
         }
     </section>
+    @if (players.Offline || players.AuthMe != AuthMeState.NotInstalled)
+    {
     <section class="server-panel backup-panel" aria-labelledby="auth-heading">
         <h2 id="auth-heading" tabindex="-1" @ref="authHeading">游戏内注册与登录</h2>
         <div class="record-list auth-record">
             <div class="record-row">
                 <div><strong>AuthMe</strong>
-                    <span class="state @(players.AuthMe == AuthMeState.Installed ? "state-running" : "")">
-                        @(players.AuthMe switch { AuthMeState.Installed => "已安装", AuthMeState.Archived => "已卸载 · 可恢复", AuthMeState.External => "需检查文件", _ => "未安装" })
+                    <span class="state">
+                        @(players.AuthMe switch { AuthMeState.Installed => "已检测到插件文件", AuthMeState.Archived => "已卸载 · 可恢复", AuthMeState.External => "需检查文件", _ => "未安装" })
                     </span>
                 </div>
                 @if (players.AuthMe == AuthMeState.Installed)
@@ -76,7 +79,7 @@ else if (report is { } players)
         </div>
         @if (players.AuthMe == AuthMeState.Installed)
         {
-            <p class="helper">玩家通过白名单后按游戏提示注册或登录，也可使用 <code>/register 密码 确认密码</code> 和 <code>/login 密码</code>。首次启动可能需要下载依赖，请在日志中确认插件已启用。</p>
+            <p class="helper">首次启动可能需要下载依赖。先在日志中确认插件已启用，再进游戏测试未登录时无法游玩。按提示使用 <code>/register 密码 确认密码</code> 注册，之后使用 <code>/login 密码</code> 登录。</p>
             @if (confirmUninstall)
             {
                 <div class="confirmation confirmation-danger" @onkeydown="CancelOnEscape">
@@ -105,10 +108,11 @@ else if (report is { } players)
             else if (players.AuthMe != AuthMeState.Installed && !CanInstallAuth) { <p class="helper">请启用离线模式和白名单，并至少添加一位玩家。</p> }
         }
     </section>
+    }
 }
 else if (error is null)
 {
-    <section class="server-panel"><h2>请先连接一台服务器</h2><p>连接后可以查看和维护玩家名单。</p><a href="create" class="btn btn-primary">新手开服</a></section>
+    <section class="server-panel"><h2>请先连接一台服务器</h2><p>连接后可以查看和维护玩家名单。</p><a href="create" class="btn btn-primary">新手开服</a> <a href="/" class="btn btn-outline-secondary">返回首页选择服务器</a></section>
 }
 
 @code {
@@ -133,7 +137,12 @@ else if (error is null)
     private async Task RefreshAsync()
     {
         busy = true; error = null; message = null; pendingRemove = null; confirmUninstall = false;
-        try { report = await Access.InspectAsync(); }
+        try
+        {
+            var next = await Access.InspectAsync();
+            if (report?.Selection != next?.Selection) names = "";
+            report = next;
+        }
         catch (EngineException ex) { report = null; error = ex.Message; }
         finally { busy = false; loading = false; }
     }

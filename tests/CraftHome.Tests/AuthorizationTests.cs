@@ -90,7 +90,10 @@ public sealed class AuthorizationTests : IDisposable
         using var client = factory.CreateClient();
         var response = await client.GetAsync("/healthz");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.DoesNotContain("password", await response.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+        var json = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("password", json, StringComparison.OrdinalIgnoreCase);
+        using var health = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal(Program.AppVersion, health.RootElement.GetProperty("version").GetString());
     }
 
     public void Dispose()

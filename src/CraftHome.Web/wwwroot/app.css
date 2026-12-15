@@ -127,7 +127,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
 .form-control::placeholder { color: var(--muted); }
 .form-control:disabled, .form-select:disabled { background-color: var(--subtle); }
 .helper { margin: 12px 0 0; color: var(--muted); font-size: .875rem; }
-.log-section { margin-top: var(--s4); }
+.log-section { margin-top: var(--s2); }
 .section-heading { margin-bottom: var(--s1); }
 .section-heading h2 { margin: 0; }
 .console { padding: var(--s2); min-height: 180px; max-height: 400px; overflow: auto; color: #f0efeb; background: #292824; border-radius: var(--radius); font-size: .875rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -184,7 +184,20 @@ code { color: var(--code); }
 summary { width: fit-content; min-height: 44px; padding-block: 9px; color: var(--green); font-weight: 650; cursor: pointer; }
 .join-help ol { margin-bottom: 0; padding-inline-start: var(--s3); }
 .join-help li + li { margin-top: var(--s1); }
-.wizard-steps { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); margin: 0 0 var(--s3); padding-inline-start: var(--s3); color: var(--muted); }
+.overview-heading > div, .picker .record-row > div { min-width: 0; overflow-wrap: anywhere; }
+.picker, .setup-panel { margin-bottom: var(--s3); }
+.picker .record-row button[aria-pressed="true"] { background: var(--green-soft); color: var(--green-hover); border-color: var(--green); }
+.control-panel .server-actions { margin-top: var(--s2); }
+.control-panel .notice, .control-panel .helper { margin-bottom: 0; }
+.control-panel .confirmation p { margin: 0; flex-basis: 100%; color: var(--danger); }
+.login-verified { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: var(--s1); cursor: pointer; }
+.login-verified input, .settings-form input[type=checkbox] { width: 18px; height: 18px; flex: none; accent-color: var(--action); vertical-align: middle; }
+.join-panel label[for=join-address] { display: block; margin: 8px 0; color: var(--muted); font-size: .875rem; }
+.join-panel .helper:empty { display: none; }
+.join-panel .panel-description:last-child { margin-bottom: 0; }
+.control-panel + .join-panel { margin-top: var(--s2); }
+.log-section summary { font-size: .93rem; }
+.wizard-steps { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 var(--s3); padding: 0; color: var(--muted); list-style-position: inside; }
 .wizard-steps [aria-current="step"] { color: var(--green); font-weight: 700; }
 .wizard-progress { margin-top: var(--s2); }
 @media (prefers-reduced-motion: no-preference) {

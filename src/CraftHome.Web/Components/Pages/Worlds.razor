@@ -22,7 +22,7 @@ else if (report is null)
 {
     @if (error is null)
     {
-        <section class="server-panel"><h2>还没有可管理的地图</h2><p>先创建或连接一台真实的 Minecraft Java 服务器。</p><a href="create" class="btn btn-primary">新手开服</a> <a href="settings" class="btn btn-outline-secondary">连接已有服务器</a></section>
+        <section class="server-panel"><h2>还没有可管理的地图</h2><p>先创建或连接一台真实的 Minecraft Java 服务器。</p><a href="create" class="btn btn-primary">新手开服</a> <a href="/" class="btn btn-outline-secondary">返回首页选择服务器</a></section>
     }
 }
 else
@@ -34,7 +34,7 @@ else
     <div class="world-grid">
         <section class="server-panel world-panel" aria-labelledby="world-list-heading">
             <div class="panel-heading"><h2 id="world-list-heading" tabindex="-1" @ref="mapHeading">地图</h2>
-                <button class="btn btn-primary btn-compact" disabled="@(!CanChange || report.Disk is null)" @onclick="() => importing = !importing">导入地图</button>
+                <button class="btn btn-primary btn-compact" disabled="@(!CanChange || report.Disk is null)" aria-expanded="@(importing ? "true" : "false")" @ref="importTrigger" @onclick="ToggleImportAsync">导入地图</button>
             </div>
             <p class="panel-description">切换后，下次启动会加载选中的地图。重置当前地图会先保留旧档，再于下次启动生成新地图。</p>
             @if (report.ActiveWorld is { } missing && !report.Worlds.Any(world => world.Name == missing))
@@ -47,10 +47,11 @@ else
                     <label for="import-world-name">新地图名称</label>
                     <input id="import-world-name" class="form-control" @bind="importName" @bind:event="oninput" maxlength="80" disabled="@busy" />
                     <label for="import-world-zip">Java 地图 ZIP</label>
-                    <InputFile id="import-world-zip" class="form-control" accept=".zip,application/zip" OnChange="args => importFile = args.File" disabled="@busy" />
-                    <p class="helper">可选 Java 地图或 CraftHome 本机备份 ZIP。上传最多 128 MiB，解压后最多 1 GiB。导入会创建独立地图。</p>
-                    <button class="btn btn-primary btn-compact" disabled="@(!CanChange || importFile is null || string.IsNullOrWhiteSpace(importName))" @onclick="ImportAsync">确认导入</button>
-                    <button class="btn btn-outline-secondary btn-compact" disabled="@busy" @onclick="() => importing = false">取消</button>
+                    <InputFile id="import-world-zip" class="form-control" accept=".zip,application/zip" aria-describedby="import-help" OnChange="args => importFile = args.FileCount == 1 ? args.File : null" disabled="@busy" />
+                    <p id="import-help" class="helper">可选 Java 地图或 CraftHome 本机备份 ZIP。上传最多 128 MiB，解压后最多 1 GiB。导入会创建独立地图。</p>
+                    @if (InvalidZip) { <p class="text-danger" role="alert">请选择不超过 128 MiB 的 ZIP 文件。</p> }
+                    <button class="btn btn-primary btn-compact" disabled="@(!CanChange || importFile is null || InvalidZip || string.IsNullOrWhiteSpace(importName))" @onclick="ImportAsync">确认导入</button>
+                    <button class="btn btn-outline-secondary btn-compact" disabled="@busy" @onclick="ToggleImportAsync">取消</button>
                 </div>
             }
             @if (report.Worlds.Length == 0)
@@ -110,7 +111,7 @@ else
                 <progress class="disk-meter" value="@disk.PercentUsed" max="100" aria-label="实例所在磁盘的使用率"></progress>
                 <p class="disk-caption">可用 @Size(disk.AvailableBytes)</p>
             }
-            else { <p class="panel-description disk-caption">当前管理节点的磁盘数据不可用。</p> }
+            else { <p class="panel-description disk-caption">无法读取磁盘余量，暂时不能导入或备份地图。请确认面板与游戏节点在同一台机器上。</p> }
             <dl class="disk-counts"><div><dt>地图</dt><dd>@report.Worlds.Length 个</dd></div><div><dt>备份</dt><dd>@report.Backups.Length 个</dd></div></dl>
         </section>
     </div>
@@ -177,10 +178,11 @@ else
     private string worldAction = "switch", importName = "", purgeConfirmation = "";
     private IBrowserFile? importFile;
     private TrashedWorld? pendingPurge;
-    private ElementReference promptFocus, mapHeading, trashHeading;
+    private ElementReference promptFocus, mapHeading, trashHeading, importTrigger;
     private bool focusPrompt;
     private bool loading = true, busy, interactive, importing;
     private bool CanChange => interactive && !busy && report is { ChangeBlocker: null };
+    private bool InvalidZip => importFile is { } file && (!file.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || file.Size > WorldService.MaxImportBytes);
 
     protected override Task OnInitializedAsync() => RefreshAsync();
 
@@ -197,6 +199,7 @@ else
     private async Task RefreshAsync()
     {
         busy = true; error = null; status = null; pendingWorld = null; pendingPurge = null;
+        ResetImport();
         try { report = await WorldManager.InspectAsync(); }
         catch (EngineException ex) { report = null; error = ex.Message; }
         finally { loading = false; busy = false; }
@@ -234,11 +237,18 @@ else
         });
     }
 
+    private void ResetImport() { importing = false; importName = ""; importFile = null; }
+
+    private async Task ToggleImportAsync()
+    {
+        if (!importing) { importing = true; return; }
+        ResetImport();
+        await importTrigger.FocusAsync();
+    }
+
     private async Task ImportAsync()
     {
-        if (!CanChange || report is null || importFile is not { } file) return;
-        if (!file.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || file.Size > WorldService.MaxImportBytes)
-        { error = "请选择不超过 128 MiB 的 ZIP 文件。"; return; }
+        if (!CanChange || !importing || report is null || importFile is not { } file || InvalidZip) return;
         var selection = report.Selection;
         var name = importName.Trim();
         status = "正在上传、检查并导入地图…";
@@ -246,7 +256,7 @@ else
         {
             await using var stream = file.OpenReadStream(WorldService.MaxImportBytes);
             await WorldManager.ImportAsync(selection, name, stream);
-            importing = false; importName = ""; importFile = null;
+            ResetImport();
             return $"已导入 {name}，可以在地图列表中选择它。";
         });
     }

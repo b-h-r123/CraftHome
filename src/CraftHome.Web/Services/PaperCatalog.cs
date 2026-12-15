@@ -92,7 +92,7 @@ public sealed class PaperCatalog(HttpClient http, RuntimePaths paths) : IDisposa
     private static HttpRequestMessage Request(string url)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.UserAgent.ParseAdd("CraftHome/0.2.0 (+https://github.com/b-h-r123/CraftHome)");
+        request.Headers.UserAgent.ParseAdd($"CraftHome/{Program.AppVersion} (+https://github.com/b-h-r123/CraftHome)");
         return request;
     }
 

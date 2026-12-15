@@ -20,6 +20,14 @@ public class McsManagerClientTests
     }
 
     [Fact]
+    public async Task RefusedControlIsNotReportedAsSuccess()
+    {
+        using var client = Client("{\"status\":200,\"data\":false}");
+        var error = await Assert.ThrowsAsync<EngineException>(() => client.ControlAsync(Settings, "stop"));
+        Assert.Contains("未接受", error.Message);
+    }
+
+    [Fact]
     public async Task ControlUsesPostAndKeepsCredentialOutOfUrl()
     {
         var handler = new StubHandler(request =>

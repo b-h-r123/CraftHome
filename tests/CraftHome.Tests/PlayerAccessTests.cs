@@ -24,10 +24,12 @@ public sealed class PlayerAccessTests : IDisposable
         var handler = new WhitelistEngine(state);
         using var engine = new McsManagerClient(new HttpClient(handler));
         var service = new PlayerAccessService(store, engine, new InstanceOperations());
-        await service.AddAsync("node/instance", "PlayerTwo，PlayerThree\nplayertwo");
+        Assert.True(await service.IsOfflineAsync(store.Read(), CancellationToken.None));
+        var selection = store.Read().GetSelection();
+        await service.AddAsync(selection, "PlayerTwo，PlayerThree\nplayertwo");
         Assert.Equal(new[] { "JeRyan", "PlayerTwo", "PlayerThree" }, handler.Players.Select(player => player.Name));
         Assert.Equal("64d8811c-c74a-3a01-b78e-df0cda7fff83", handler.Players[0].Uuid);
-        await service.RemoveAsync("node/instance", handler.Players[1].Uuid);
+        await service.RemoveAsync(selection, handler.Players[1].Uuid);
         Assert.Equal(new[] { "JeRyan", "PlayerThree" }, handler.Players.Select(player => player.Name));
         Assert.Equal(state == 3 ? 2 : 0, handler.Reloads);
     }
@@ -50,23 +52,24 @@ public sealed class PlayerAccessTests : IDisposable
         var operations = new InstanceOperations();
         var access = new PlayerAccessService(store, engine, operations);
         var auth = new AuthMeInstaller(access, engine, operations, factory.Services.GetRequiredService<RuntimePaths>());
+        var selection = store.Read().GetSelection();
 
         if (state != 0 || otherVersion)
         {
-            await Assert.ThrowsAsync<EngineException>(() => auth.SetInstalledAsync("node/instance", installed: false));
+            await Assert.ThrowsAsync<EngineException>(() => auth.SetInstalledAsync(selection, installed: false));
             Assert.DoesNotContain(archive, handler.Files);
             Assert.Equal(0, handler.Moves);
         }
         else
         {
             Assert.Equal(AuthMeState.Installed, (await access.InspectAsync())!.AuthMe);
-            await auth.SetInstalledAsync("node/instance", installed: false);
+            await auth.SetInstalledAsync(selection, installed: false);
             Assert.Equal(AuthMeState.Archived, (await access.InspectAsync())!.AuthMe);
             Assert.DoesNotContain(plugin, handler.Files);
             Assert.Contains(archive, handler.Files);
-            await auth.SetInstalledAsync("node/instance", installed: false);
+            await auth.SetInstalledAsync(selection, installed: false);
             Assert.Equal(1, handler.Moves);
-            await auth.SetInstalledAsync("node/instance", installed: true);
+            await auth.SetInstalledAsync(selection, installed: true);
             Assert.Contains(plugin, handler.Files);
             Assert.DoesNotContain(archive, handler.Files);
             Assert.Equal(AuthMeState.Installed, (await access.InspectAsync())!.AuthMe);
@@ -76,8 +79,24 @@ public sealed class PlayerAccessTests : IDisposable
         Assert.Single(handler.Players);
     }
 
+    [Theory]
+    [InlineData("white-list=true")]
+    [InlineData("online-mode=unreadable")]
+    public async Task InvitationRequiresKnownLoginMode(string properties)
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseSetting("CraftHome:DataDirectory", directory).UseEnvironment("Testing"));
+        var store = factory.Services.GetRequiredService<ConnectionStore>();
+        await store.SaveAsync(new(false, "http://127.0.0.1:23333", "test-key", "node", "instance"));
+        using var engine = new McsManagerClient(new HttpClient(new WhitelistEngine(3) { Properties = properties }));
+        var service = new PlayerAccessService(store, engine, new InstanceOperations());
+        await Assert.ThrowsAsync<EngineException>(() => service.IsOfflineAsync(store.Read(), CancellationToken.None));
+        await Assert.ThrowsAsync<EngineException>(() => service.InspectAsync());
+    }
+
     private sealed class WhitelistEngine(int status) : HttpMessageHandler
     {
+        public string Properties { get; init; } = "online-mode=false\nwhite-list=true\n";
         public WhitelistPlayer[] Players { get; private set; } = [PlayerAccessService.OfflinePlayer("JeRyan")];
         public HashSet<string> Files { get; } = ["/whitelist.json"];
         public int Reloads { get; private set; }
@@ -106,7 +125,7 @@ public sealed class PlayerAccessTests : IDisposable
                     Moves++;
                     return Respond(true);
                 case "/api/files/":
-                    if (body.GetProperty("target").GetString() == "/server.properties") return Respond("online-mode=false\nwhite-list=true\n");
+                    if (body.GetProperty("target").GetString() == "/server.properties") return Respond(Properties);
                     if (body.TryGetProperty("text", out var text))
                     { Players = JsonSerializer.Deserialize<WhitelistPlayer[]>(text.GetString()!)!; return Respond(true); }
                     return Respond(JsonSerializer.Serialize(Players));

@@ -106,8 +106,11 @@ app.MapRazorComponents<App>()
 
 // Add additional endpoints required by the Identity /Account Razor components.
 app.MapAdditionalIdentityEndpoints();
-app.MapGet("/healthz", () => Results.Ok(new { status = "ok", version = "0.5.0" }));
+app.MapGet("/healthz", () => Results.Ok(new { status = "ok", version = Program.AppVersion }));
 
 app.Run();
 
-public partial class Program;
+public partial class Program
+{
+    public static readonly string AppVersion = typeof(Program).Assembly.GetName().Version!.ToString(3);
+}

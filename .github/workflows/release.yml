@@ -26,6 +26,8 @@ jobs:
           node-version: '22'
       - name: Unit and access control tests
         run: dotnet test tests/CraftHome.Tests/CraftHome.Tests.csproj -c Release
+      - name: Check installer version and download handling
+        run: bash tests/installer/check.sh
       - name: Publish Linux package
         run: |
           dotnet publish src/CraftHome.Web/CraftHome.Web.csproj -c Release -r linux-x64 --self-contained true -o artifacts/linux-x64
@@ -34,6 +36,16 @@ jobs:
           sha256sum crafthome-linux-x64.tar.gz > SHA256SUMS
       - name: Install on clean Ubuntu runner
         run: sudo bash deploy/linux/bootstrap.sh artifacts/crafthome-linux-x64.tar.gz
+      - name: Match installed version with installer and release tag
+        run: |
+          source deploy/linux/bootstrap.sh
+          actual=$(running_version)
+          test "$actual" = "$installer_version"
+          test "$actual" = "$(package_version artifacts/linux-x64)"
+          if [[ $GITHUB_REF_TYPE == tag && "v$actual" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the running version v$actual."
+            exit 1
+          fi
       - name: Verify protected engine handoff
         run: |
           sudo python3 - <<'PY'
@@ -103,4 +115,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" release/crafthome-linux-x64.tar.gz release/SHA256SUMS --verify-tag --title "CraftHome $RELEASE_TAG" --notes "Linux 新手开服向导：环境检测、Paper 1.21.x 稳定版本、独立实例创建、首次启动与已有实例切换。支持 Ubuntu 24.04 x86_64。"
+          gh release create "$RELEASE_TAG" release/crafthome-linux-x64.tar.gz release/SHA256SUMS --verify-tag --title "CraftHome $RELEASE_TAG" --notes "支持 Ubuntu 24.04 x86_64。安装与功能说明见本版本 README。"
